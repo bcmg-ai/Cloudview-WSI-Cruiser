@@ -1,0 +1,806 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>BCMG AI slide viewer</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { font: 14px/1.4 "Segoe UI", system-ui, sans-serif; color: #222; background: #f2f2f2; display: flex; flex-direction: column; overflow: hidden; }
+  button, input, select { font: inherit; color: inherit; }
+  button { background: #fff; border: 1px solid #bbb; border-radius: 3px; padding: 4px 9px; cursor: pointer; }
+  button:hover { background: #f0f0f0; }
+  button:focus-visible, input:focus-visible { outline: 2px solid #2a6fb0; outline-offset: 1px; }
+  [hidden] { display: none !important; }
+  #bar { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 6px 10px; background: #fafafa; }
+  #bar .brand { font-weight: 600; }
+  #bar .grp { display: flex; gap: 4px; align-items: center; }
+  #bar .spacer { flex: 1; }
+  #main { flex: 1; display: flex; min-height: 0; position: relative; }
+  #side { width: 230px; display: flex; flex-direction: column; background: #fafafa; }
+  #side .top { padding: 4px 10px 8px; display: flex; gap: 6px; }
+  #find { flex: 1; min-width: 0; padding: 4px 6px; border: 1px solid #bbb; border-radius: 3px; background: #fff; }
+  #list { flex: 1; overflow-y: auto; padding: 0 6px 10px; }
+  #list button { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: none; text-align: left; padding: 5px 4px; }
+  #list button:hover { background: #ececec; }
+  #list button[aria-current="true"] { background: #dfe7ee; }
+  #list canvas { width: 72px; height: 46px; flex: none; }
+  #stage { flex: 1; position: relative; min-width: 0; background: #eeeeee; overflow: hidden; }
+  #cv { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; display: block; }
+  #cv.drag { cursor: grabbing; }
+  #cv:focus, #cv:focus-visible { outline: none; }
+  #labels { position: absolute; top: 10px; right: 10px; display: flex; flex-direction: column; gap: 8px; pointer-events: none; align-items: flex-end; }
+  #labels figure { margin: 0; background: #fff; padding: 5px; pointer-events: auto; cursor: zoom-in; }
+  #labels figure.big { cursor: zoom-out; }
+  #labels figcaption { font-size: 12px; color: #444; }
+  #labels canvas, #labels img { display: block; width: clamp(90px, min(13vw, 22vh), 190px); height: auto; }
+  #labels .big canvas, #labels .big img { width: min(420px, 80vw); }
+  #labels .num { font: 600 20px "Segoe UI", system-ui, sans-serif; padding: 8px 4px; }
+  #over { position: absolute; right: 10px; bottom: 10px; background: #fff; cursor: pointer; touch-action: none; }
+  #scale { position: absolute; left: 12px; bottom: 10px; font-size: 12px; color: #111; background: #fff; padding: 2px 6px 5px; pointer-events: none; }
+  #scale i { display: block; height: 5px; border: 1px solid #111; border-top: 0; margin-top: 2px; }
+  #foot { padding: 3px 10px; font-size: 12px; color: #444; background: #fafafa; display: flex; gap: 14px; min-height: 24px; }
+  #foot .spacer { flex: 1; }
+  #msg { position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); width: min(460px, 90%); background: #fff; padding: 18px 20px; }
+  #msg p { margin: 0 0 12px; }
+  #msg button { padding: 7px 14px; }
+  #slidesBtn { display: none; }
+  @media (max-width: 760px) {
+    #slidesBtn { display: inline-block; }
+    #side { position: absolute; inset: 0 auto 0 0; z-index: 3; width: min(300px, 85%); box-shadow: 0 0 12px rgba(0,0,0,.25); }
+    #side.shut { display: none; }
+    #labels canvas, #labels img { width: 96px; }
+    #labels .big canvas, #labels .big img { width: 80vw; }
+    #bar { gap: 5px 8px; padding: 5px 6px; }
+    #bar button { padding: 5px 7px; }
+    #bar .brand, #foot .wide { display: none; }
+  }
+</style>
+</head>
+<body>
+<div id="bar">
+  <span class="brand">BCMG AI</span>
+  <button id="slidesBtn">Slides</button>
+  <span id="title"></span>
+  <span class="grp" id="mags"></span>
+  <span class="grp" role="group" aria-label="Label shown">Label:
+    <select id="lab"><option value="both">Both</option><option value="real">Real label</option><option value="virtual">Virtual Label</option><option value="none">None</option></select>
+    <label><input type="checkbox" id="photo"> Slide photo</label></span>
+  <span class="spacer"></span>
+  <span class="grp"><button id="add" hidden>Add slides</button><button id="full">Full screen</button></span>
+</div>
+<div id="main">
+  <div id="side" hidden><div class="top"><input id="find" type="search" placeholder="Find a slide" aria-label="Find a slide"></div><div id="list"></div></div>
+  <div id="stage">
+    <canvas id="cv" tabindex="0" aria-label="Slide"></canvas>
+    <div id="labels"></div>
+    <div id="scale" hidden><span></span><i></i></div>
+    <canvas id="over" hidden></canvas>
+    <div id="msg" hidden></div>
+  </div>
+</div>
+<div id="foot"><span id="status"></span><span class="spacer"></span><span class="wide" id="info"></span><span>Research use only</span></div>
+
+<script>
+"use strict";
+/* ------------------------------------------------------------------ settings */
+const CFG = {
+  CLIENT_ID: "736576139402-h22gbvho5od1fd011283gitf1ep30acg.apps.googleusercontent.com",                                   // OAuth web client, "....apps.googleusercontent.com"
+  APP_ID: "736576139402",                                      // Google Cloud project number (the Picker needs it to grant per-file access)
+  API_KEY: "",                                     // optional
+  SHARED_DRIVE_ID: "0AH2vSzC9aCZ3Uk9PVA",
+  SCOPE: "https://www.googleapis.com/auth/drive.file",   // only files this person picks here, or that this app made
+  API_BASE: "https://www.googleapis.com/drive/v3",
+  PARALLEL: 8,                                     // reads at once
+  READS_PER_MINUTE: 1100,                          // Google allows about 1,600 range reads a minute for one person
+};
+// The local stand-in (mock_drive.py) is used only on this computer, never on a published page.
+const MOCK = new URLSearchParams(location.search).get("mock") === "1" && ["127.0.0.1", "localhost"].includes(location.hostname);
+if (MOCK) CFG.API_BASE = location.origin + "/drive/v3";
+
+const $ = (id) => document.getElementById(id);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const PHONE = matchMedia("(max-width: 760px)").matches;
+
+/* ------------------------------------------------------------------ sign-in (token kept in memory only) */
+const auth = {
+  token: MOCK ? "stand-in" : "", until: MOCK ? Infinity : 0, client: null, waiting: null,
+  ask() {                                           // opens Google's window the first time; later it normally closes by itself
+    if (MOCK) return Promise.resolve();
+    if (this.waiting) return this.waiting;
+    this.waiting = new Promise((ok, no) => {
+      this.client.callback = (r) => {
+        if (r.error || !r.access_token) return no(new ReadError("signin", "Google did not complete the sign-in."));
+        this.token = r.access_token; this.until = Date.now() + (Number(r.expires_in) || 3600) * 1000; ok();
+      };
+      this.client.error_callback = () => no(new ReadError("signin", "The Google sign-in window was closed or blocked."));
+      this.client.requestAccessToken({ prompt: "" });
+    }).finally(() => { this.waiting = null; });
+    return this.waiting;
+  },
+  get due() { return this.token && Date.now() > this.until - 8 * 60000; },
+};
+// Google's window may only open on a click or key press, so the token is renewed on the next one once it is nearly due.
+for (const ev of ["pointerup", "keydown"]) addEventListener(ev, () => { if (auth.due && !auth.waiting) auth.ask().then(() => hideMsg("signin"), () => {}); });
+
+/* ------------------------------------------------------------------ reading from Drive */
+class ReadError extends Error { constructor(kind, text, status) { super(text); this.kind = kind; this.status = status; } }
+const stopped = () => new DOMException("no longer needed", "AbortError");
+
+const net = {
+  queue: [], active: 0, activeLow: 0, stamps: [], timer: 0, reads: 0, bytes: 0, slowUntil: 0,
+  // prio 0: what is on screen; 1: just outside it and slide tables; 2: small pictures of the list
+  add(prio, rank, signal, work) {
+    return new Promise((ok, no) => {
+      if (signal && signal.aborted) return no(stopped());
+      const job = { prio, rank, signal, work, ok, no };
+      if (signal) signal.addEventListener("abort", () => { const i = this.queue.indexOf(job); if (i >= 0) { this.queue.splice(i, 1); no(stopped()); } }, { once: true });
+      this.queue.push(job); this.pump();
+    });
+  },
+  pump() {
+    while (this.active < CFG.PARALLEL && this.queue.length) {
+      const now = Date.now();
+      while (this.stamps.length && now - this.stamps[0] > 60000) this.stamps.shift();
+      const wait = Math.max(this.slowUntil - now, this.stamps.length >= CFG.READS_PER_MINUTE ? 60000 - (now - this.stamps[0]) : 0);
+      if (wait > 0) { clearTimeout(this.timer); this.timer = setTimeout(() => this.pump(), wait + 20); return; }
+      let best = -1;
+      for (let i = 0; i < this.queue.length; i++) {
+        const q = this.queue[i];
+        if (q.prio === 2 && this.activeLow >= 3) continue;
+        if (best < 0 || q.prio < this.queue[best].prio || (q.prio === this.queue[best].prio && q.rank < this.queue[best].rank)) best = i;
+      }
+      if (best < 0) return;
+      const job = this.queue.splice(best, 1)[0], low = job.prio === 2;
+      this.active++; if (low) this.activeLow++; this.stamps.push(now);
+      job.work().then(job.ok, job.no).finally(() => { this.active--; if (low) this.activeLow--; this.pump(); });
+    }
+  },
+};
+
+async function call(url, headers, signal) {
+  for (let attempt = 0; ; attempt++) {
+    let res;
+    try {
+      res = await fetch(url, { headers: { ...headers, ...(MOCK ? {} : { Authorization: "Bearer " + auth.token }) }, signal, cache: "no-store" });
+    } catch (e) {
+      if (e.name === "AbortError" || attempt >= 4) throw e.name === "AbortError" ? e : new ReadError("network", "Google Drive could not be reached. Check the internet connection.");
+      await sleep(400 * 2 ** attempt); continue;
+    }
+    if (res.ok) return res;
+    let why = "";
+    try { const b = await res.json(); why = (b.error.errors && b.error.errors[0].reason) || b.error.status || ""; } catch (_) { /* not JSON */ }
+    if (signal && signal.aborted) throw stopped();
+    const busy = res.status === 429 || res.status >= 500 || (res.status === 403 && /ratelimit/i.test(why));
+    if (busy && attempt < 6) {
+      const ms = Math.min(30000, 500 * 2 ** attempt) + Math.random() * 400;
+      if (res.status < 500) net.slowUntil = Date.now() + ms;         // everything else waits too
+      await sleep(ms); continue;
+    }
+    if (res.status === 401 && attempt < 2) {
+      try { await auth.ask(); } catch (e) { needSignIn(); throw e; }
+      continue;
+    }
+    if (res.status === 401) { needSignIn(); throw new ReadError("signin", "The Google sign-in has run out."); }
+    if (busy) throw new ReadError("busy", "Google Drive is limiting requests just now. Wait a minute and try again.", res.status);
+    if (why === "downloadQuotaExceeded") throw new ReadError("quota", "Google has paused reading of this file for now because it was read a great deal today.", 403);
+    if (why === "cannotDownloadFile") throw new ReadError("denied", "This drive does not let your account read the file's contents. The owner of the drive can change that.", 403);
+    if (res.status === 404 || res.status === 403) throw new ReadError("notgranted", "This viewer has not been given access to this slide yet. Press Add slides and pick it.", res.status);
+    throw new ReadError("other", `Google Drive answered with an error (${res.status}${why ? ", " + why : ""}).`, res.status);
+  }
+}
+
+/* One byte range of a file. grow(n) is told as the bytes arrive, so tiles can be shown before the range is complete. */
+function readRange(file, start, len, { signal, prio = 0, rank = 0, grow } = {}) {
+  len = Math.min(len, file.size - start);
+  if (start < 0 || len <= 0) return Promise.reject(new ReadError("format", "The file is damaged or incomplete."));
+  return net.add(prio, rank, signal, async () => {
+    for (let attempt = 0; ; attempt++) {
+      const res = await call(`${CFG.API_BASE}/files/${encodeURIComponent(file.id)}?alt=media&supportsAllDrives=true`, { Range: `bytes=${start}-${start + len - 1}` }, signal);
+      if (res.status !== 206 && !(start === 0 && len === file.size)) {
+        if (res.body) res.body.cancel().catch(() => {});
+        throw new ReadError("other", "Google Drive sent the whole file instead of the part asked for, so reading was stopped.");
+      }
+      net.reads++;
+      const buf = new Uint8Array(len); let got = 0;
+      try {
+        const rd = res.body.getReader();
+        for (;;) {
+          const { done, value } = await rd.read();
+          if (done) break;
+          if (got + value.length > len) { rd.cancel().catch(() => {}); throw new ReadError("other", "Google Drive sent more than was asked for."); }
+          buf.set(value, got); got += value.length; net.bytes += value.length;
+          if (grow) grow(buf, got);
+        }
+        if (got === len) return buf;
+      } catch (e) {
+        if (e.name === "AbortError" || e instanceof ReadError) throw e;
+      }
+      if (attempt >= 3) throw new ReadError("network", "The connection to Google Drive kept breaking off.");
+      await sleep(400 * 2 ** attempt);
+    }
+  });
+}
+
+async function metaJson(url) { return net.add(1, 0, null, async () => (await call(url, {}, null)).json()); }
+
+/* ------------------------------------------------------------------ TIFF: header, directories and tables only */
+const TYPE_SIZE = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8, 13: 4, 16: 8, 17: 8, 18: 8 };
+const ADOBE_RGB = Uint8Array.from([0xff, 0xee, 0, 0x0e, 0x41, 0x64, 0x6f, 0x62, 0x65, 0, 0x64, 0, 0, 0, 0, 0]);   // "stored as RGB", so browsers show true colour
+const LEAD = 230 * 1024;      // the small overview picture lies just before its directory; read both together
+const TAIL = 900 * 1024;      // last level's directory, label and slide photo
+
+class SlideFile {
+  constructor(f) { this.id = f.id; this.name = f.name; this.size = Number(f.size); this.blocks = []; this.pages = []; this.levels = []; }
+
+  have(start, len) { return this.blocks.find((b) => b.start <= start && start + len <= b.start + b.bytes.length); }
+
+  async bytes(start, len, prio = 0, lead = 0, more = 0) {
+    let b = this.have(start, len);
+    if (!b) {
+      const from = Math.max(0, start - lead), n = Math.min(this.size, start + Math.max(len, more)) - from;
+      b = { start: from, bytes: await readRange(this, from, n, { prio, rank: -1 }) };
+      this.blocks.push(b);
+    }
+    return b.bytes.subarray(start - b.start, start - b.start + len);
+  }
+  view(u8) { return new DataView(u8.buffer, u8.byteOffset, u8.byteLength); }
+  u64(v, o) { const a = v.getUint32(o, this.le), b = v.getUint32(o + 4, this.le); return this.le ? b * 4294967296 + a : a * 4294967296 + b; }
+
+  async dir(at, prio, lead) {                       // one image file directory
+    const big = this.big, head = big ? 8 : 2, esz = big ? 20 : 12, room = big ? 8 : 4;
+    const more = 6144;
+    let v = this.view(await this.bytes(at, head, prio, lead, more));
+    const n = big ? this.u64(v, 0) : v.getUint16(0, this.le);
+    if (!(n > 0 && n < 400)) throw new ReadError("format", "This file could not be read as a slide.");
+    v = this.view(await this.bytes(at, head + n * esz + room, prio, lead, more));
+    const tags = new Map();
+    for (let i = 0; i < n; i++) {
+      const o = head + i * esz, id = v.getUint16(o, this.le), type = v.getUint16(o + 2, this.le);
+      const count = big ? this.u64(v, o + 4) : v.getUint32(o + 4, this.le), val = o + (big ? 12 : 8), len = (TYPE_SIZE[type] || 1) * count;
+      tags.set(id, { type, count, len, at: len <= room ? at + val : big ? this.u64(v, val) : v.getUint32(val, this.le) });
+    }
+    const e = head + n * esz;
+    return { at, tags, next: big ? this.u64(v, e) : v.getUint32(e, this.le) };
+  }
+  async raw(pg, id, prio = 0) { const t = pg.tags.get(id); return t ? this.bytes(t.at, t.len, prio) : null; }
+  numbers(u8, type, count) {
+    const v = this.view(u8), out = new Float64Array(count);
+    for (let i = 0; i < count; i++) out[i] = type === 3 ? v.getUint16(i * 2, this.le) : type === 4 || type === 13 ? v.getUint32(i * 4, this.le) : type === 16 || type === 18 ? this.u64(v, i * 8) : v.getUint8(i);
+    return out;
+  }
+  async nums(pg, id, prio) { const t = pg.tags.get(id); return t ? this.numbers(await this.raw(pg, id, prio), t.type, t.count) : null; }
+  async num(pg, id, def = 0, prio = 0) { const a = await this.nums(pg, id, prio); return a ? a[0] : def; }
+  async text(pg, prio) { const u = await this.raw(pg, 270, prio); return u ? new TextDecoder("latin1").decode(u).replace(/\0+$/, "") : ""; }
+
+  /* First part: header, first directory, small overview picture. Enough for the list. */
+  first(prio) { return this._first ??= this._doFirst(prio).catch((e) => { this._first = null; throw e; }); }
+  async _doFirst(prio) {
+    const h = this.view(await this.bytes(0, 16, prio)), bo = h.getUint16(0);
+    if (bo !== 0x4949 && bo !== 0x4d4d) throw new ReadError("format", "This file is not a slide this viewer can read.");
+    this.le = bo === 0x4949;
+    const magic = h.getUint16(2, this.le);
+    if (magic !== 42 && magic !== 43) throw new ReadError("format", "This file is not a slide this viewer can read.");
+    this.big = magic === 43;
+    const at = this.big ? this.u64(h, 8) : h.getUint32(4, this.le);
+    const p0 = await this.dir(at, prio, this.big ? LEAD : 0);           // in the large files the overview lies before this directory
+    this.pages = [p0];
+    this.w = await this.num(p0, 256, 0, prio); this.h = await this.num(p0, 257, 0, prio);
+    if (p0.next) {
+      const p1 = await this.dir(p0.next, prio, LEAD);
+      this.pages.push(p1);
+      if (!p1.tags.has(322) && await this.num(p1, 259, 0, prio) === 7) {
+        this.thumb = await this.strips(p1, prio);
+        this.onThumb && this.onThumb();
+      }
+    }
+  }
+  /* Everything else needed to show the slide. */
+  ready() { return this._ready ??= this._doReady().catch((e) => { this._ready = null; throw e; }); }
+  async _doReady() {
+    const tail = Math.min(TAIL, this.size), tailRead = this.have(this.size - tail, tail) ? null : this.bytes(this.size - tail, tail);
+    if (tailRead) tailRead.catch(() => {});
+    await this.first(0);
+    let next = this.pages[this.pages.length - 1].next;
+    const seen = new Set(this.pages.map((p) => p.at));
+    while (next && !seen.has(next) && this.pages.length < 40) {
+      if (next > this.size - tail) await tailRead;
+      const p = await this.dir(next, 0, 0); seen.add(next); this.pages.push(p); next = p.next;
+    }
+    const d = await this.text(this.pages[0]);
+    const grab = (re) => { const m = re.exec(d); return m ? m[1] : null; };
+    this.mpp = Number(grab(/MPP = ([\d.]+)/)) || 0; this.mag = Number(grab(/AppMag = ([\d.]+)/)) || 0;
+    this.scanned = [grab(/Date = ([\d/]+)/), grab(/Time = ([\d:]+)/)].filter(Boolean).join(" ");
+    for (const p of this.pages) {
+      const comp = await this.num(p, 259);
+      if (p.tags.has(322) && comp === 7 && p.tags.has(347)) {
+        const width = await this.num(p, 256), height = await this.num(p, 257), tile = await this.num(p, 322), tileH = await this.num(p, 323);
+        if (tile !== tileH) continue;
+        this.levels.push({ page: p, width, height, tile, cols: Math.ceil(width / tile), rows: Math.ceil(height / tile), offsets: null, counts: null });
+      } else if (!p.tags.has(322)) {
+        const t = await this.text(p);
+        if (/(^|\n)\s*label\s+\d+x\d+/.test(t)) this.labelPage = p;
+        if (/(^|\n)\s*macro\s+\d+x\d+/.test(t)) this.macroPage = p;
+      }
+    }
+    if (!this.levels.length) throw new ReadError("format", "This slide is not stored as a JPEG tile pyramid, so this viewer cannot show it.");
+    this.levels.sort((a, b) => b.width - a.width);
+    this.levels.forEach((l, i) => { l.n = i; l.down = this.w / l.width; l.downY = this.h / l.height; });
+  }
+  /* Where a level's tiles lie in the file. The full-resolution table is about 1 MB, so it is read when first wanted. */
+  table(l, prio = 0) {
+    return l.loading ??= (async () => {
+      const o = l.page.tags.get(324), c = l.page.tags.get(325), gap = c.at - (o.at + o.len);
+      l.head = jpegHead(await this.raw(l.page, 347, prio));
+      if (gap >= 0 && gap < 65536 && !this.have(o.at, o.len)) {
+        const all = await readRange(this, o.at, c.at + c.len - o.at, { prio, rank: -1 });   // not kept twice: only the numbers are
+        l.counts = this.numbers(all.subarray(c.at - o.at), c.type, c.count); l.offsets = this.numbers(all.subarray(0, o.len), o.type, o.count);
+      } else { l.counts = await this.nums(l.page, 325, prio); l.offsets = await this.nums(l.page, 324, prio); }
+    })().catch((e) => { l.loading = null; throw e; });
+  }
+  async stripData(p, prio) {
+    const off = await this.nums(p, 273, prio), cnt = await this.nums(p, 279, prio);
+    let a = Infinity, b = 0;
+    off.forEach((o, i) => { a = Math.min(a, o); b = Math.max(b, o + cnt[i]); });
+    if (b - a > 40e6) throw new ReadError("format", "This picture inside the slide is too large.");
+    const all = await this.bytes(a, b - a, prio);
+    return Array.from(off, (o, i) => all.subarray(o - a, o - a + cnt[i]));
+  }
+  async strips(p, prio = 0) {                       // overview and slide photo: JPEG strips
+    const w = await this.num(p, 256, 0, prio), h = await this.num(p, 257, 0, prio), rows = await this.num(p, 278, h, prio);
+    const tab = await this.raw(p, 347, prio), head = tab ? jpegHead(tab) : null, parts = await this.stripData(p, prio);
+    const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+    const g = cv.getContext("2d");
+    await Promise.all(parts.map(async (s, i) => { const bm = await createImageBitmap(jpegBlob(head, s)); g.drawImage(bm, 0, i * rows); bm.close(); }));
+    return cv;
+  }
+  label() { return this._label ??= this._doLabel().catch((e) => { this._label = null; throw e; }); }
+  async _doLabel() {                                // real label photo, turned upright (stored a quarter turn)
+    const p = this.labelPage; if (!p) return null;
+    const w = await this.num(p, 256), h = await this.num(p, 257), rows = await this.num(p, 278, h), comp = await this.num(p, 259), pred = await this.num(p, 317, 1), spp = await this.num(p, 277, 1);
+    let cv;
+    if (comp === 7) cv = await this.strips(p);
+    else if ((comp === 5 || comp === 1) && spp === 3) {
+      const parts = await this.stripData(p), im = new ImageData(w, h);
+      parts.forEach((s, i) => {
+        const y0 = i * rows, n = Math.min(rows, h - y0) * w * 3, px = comp === 5 ? lzw(s, n) : s;
+        if (pred === 2) for (let y = 0, q = 0; q < n; y++, q = y * w * 3) for (let x = 3; x < w * 3; x++) px[q + x] = (px[q + x] + px[q + x - 3]) & 255;
+        for (let k = 0, o = y0 * w * 4; k < n; k += 3, o += 4) { im.data[o] = px[k]; im.data[o + 1] = px[k + 1]; im.data[o + 2] = px[k + 2]; im.data[o + 3] = 255; }
+      });
+      cv = document.createElement("canvas"); cv.width = w; cv.height = h; cv.getContext("2d").putImageData(im, 0, 0);
+    } else return null;
+    const up = document.createElement("canvas"); up.width = h; up.height = w;
+    const g = up.getContext("2d"); g.translate(h, 0); g.rotate(Math.PI / 2); g.drawImage(cv, 0, 0);
+    return up;
+  }
+  photo() { return this._photo ??= (this.macroPage ? this.strips(this.macroPage) : Promise.resolve(null)).catch((e) => { this._photo = null; throw e; }); }
+}
+
+function jpegHead(tables) {                         // start marker, the RGB note, then the shared tables without their own start and end
+  const t = tables.subarray(2, tables.length - 2), out = new Uint8Array(2 + ADOBE_RGB.length + t.length);
+  out[0] = 0xff; out[1] = 0xd8; out.set(ADOBE_RGB, 2); out.set(t, 2 + ADOBE_RGB.length);
+  return out;
+}
+function jpegBlob(head, data) { return head ? new Blob([head, data.subarray(2)], { type: "image/jpeg" }) : new Blob([data], { type: "image/jpeg" }); }
+
+function lzw(src, size) {                           // TIFF LZW: codes of 9 to 12 bits, highest bit first
+  const out = new Uint8Array(size), prefix = new Uint16Array(4097), last = new Uint8Array(4097), length = new Uint16Array(4097);
+  for (let i = 0; i < 256; i++) { last[i] = i; length[i] = 1; }
+  let bits = 0, have = 0, p = 0, width = 9, next = 258, old = -1, o = 0;
+  while (o < size) {
+    while (have < width) { if (p >= src.length) return out; bits = ((bits << 8) | src[p++]) >>> 0; have += 8; }
+    const code = (bits >>> (have - width)) & ((1 << width) - 1); have -= width; bits &= (1 << have) - 1;
+    if (code === 257) break;
+    if (code === 256) { width = 9; next = 258; old = -1; continue; }
+    if (old < 0) { if (code > 255) break; out[o++] = code; old = code; continue; }
+    let c = code < next ? code : old;
+    const n = length[c] + (code < next ? 0 : 1);
+    if (code > next || length[c] === 0) break;
+    let q = o + length[c] - 1;
+    while (c > 255) { if (q < size) out[q] = last[c]; q--; c = prefix[c]; }
+    out[q] = c;                                     // first byte of the string
+    if (code >= next && o + n - 1 < size) out[o + n - 1] = c;
+    if (next < 4096) { prefix[next] = old; last[next] = c; length[next] = length[old] + 1; next++; }
+    o += n; old = code;
+    if (next >= (1 << width) - 1 && width < 12) width++;
+  }
+  return out;
+}
+
+/* ------------------------------------------------------------------ tiles: cache and loading plan */
+const tiles = {
+  map: new Map(), bytes: 0, cap: (PHONE || (navigator.deviceMemory || 8) <= 2 ? 110 : 360) * 1e6, flying: new Map(), bad: new Map(),
+  get(k) { const t = this.map.get(k); if (t) { this.map.delete(k); this.map.set(k, t); } return t; },
+  put(k, bm) {
+    if (this.map.has(k)) { bm.close(); return; }
+    this.map.set(k, bm); this.bytes += bm.width * bm.height * 4;
+    for (const [key, old] of this.map) {
+      if (this.bytes <= this.cap) break;
+      if (view.shown.has(key)) continue;
+      this.map.delete(key); this.bytes -= old.width * old.height * 4; old.close();
+    }
+  },
+};
+const GAP = 24 * 1024, MOST = 900 * 1024;
+
+/* Wanted tiles that lie next to each other in the file are fetched in one read. */
+function groupsOf(l, want) {
+  const t = want.filter((i) => l.counts[i] > 0).sort((a, b) => l.offsets[a] - l.offsets[b]), out = [];
+  let g = null;
+  for (const i of t) {
+    const a = l.offsets[i], b = a + l.counts[i];
+    if (g && a >= g.start && a - g.end <= GAP && b - g.start <= MOST) { g.tiles.push(i); g.end = Math.max(g.end, b); }
+    else out.push(g = { start: a, end: b, tiles: [i] });
+  }
+  return out;
+}
+function fetchGroup(s, l, g, prio, rank) {
+  const ctl = new AbortController(), key = (i) => s.id + "/" + l.n + "/" + i;
+  g.ctl = ctl; g.slide = s; g.level = l; g.prio = prio;
+  for (const i of g.tiles) tiles.flying.set(key(i), g);
+  let n = 0; const work = [];
+  const grow = (buf, got) => {
+    while (n < g.tiles.length) {
+      const i = g.tiles[n], a = l.offsets[i] - g.start, b = a + l.counts[i];
+      if (b > got) break;
+      n++;
+      work.push(createImageBitmap(jpegBlob(l.head, buf.slice(a, b))).then((bm) => { tiles.put(key(i), bm); redraw(); }, () => { tiles.bad.set(key(i), 99); }));
+    }
+  };
+  readRange(s, g.start, g.end - g.start, { signal: ctl.signal, prio, rank, grow }).then(() => Promise.all(work)).catch((e) => {
+    if (e.name === "AbortError") return;
+    for (const i of g.tiles) tiles.bad.set(key(i), (tiles.bad.get(key(i)) || 0) + 1);
+    if (slide === s) trouble(e);
+  }).finally(() => { for (const i of g.tiles) if (tiles.flying.get(key(i)) === g) tiles.flying.delete(key(i)); replan(); status(); });
+}
+
+/* ------------------------------------------------------------------ the view */
+const cv = $("cv"), ctx = cv.getContext("2d", { alpha: false }), over = $("over");
+const view = { cx: 0, cy: 0, s: 1, w: 0, h: 0, dpr: 1, shown: new Set(), zooming: false };     // s: screen pixels per image pixel
+let slide = null, files = [], virtuals = new Map(), planTimer = 0, drawAsked = false;
+const marks = {};                                   // times, for measuring
+
+const fitScale = () => Math.min(view.w / slide.w, view.h / slide.h) * 0.97;
+const maxScale = () => 4;
+function clampView() {
+  view.s = Math.min(maxScale(), Math.max(fitScale() * 0.7, view.s));
+  view.cx = Math.min(slide.w, Math.max(0, view.cx)); view.cy = Math.min(slide.h, Math.max(0, view.cy));
+}
+function moved() { if (!slide) return; clampView(); redraw(); replan(); }
+function redraw() {
+  if (drawAsked) return; drawAsked = true;
+  const go = () => { if (drawAsked) { drawAsked = false; draw(); } };
+  if (document.hidden) setTimeout(go, 30); else { requestAnimationFrame(go); setTimeout(go, 120); }   // a browser may hold back frames of a covered window
+}
+function replan() { if (!planTimer) planTimer = setTimeout(() => { planTimer = 0; plan(); }, 45); }
+
+function levelFor() {                               // coarsest level that is still about as sharp as the screen
+  const d = 1 / (view.s * view.dpr);
+  let best = slide.levels[0];
+  for (const l of slide.levels) if (l.down <= d * 1.25) best = l;
+  return best;
+}
+const thumbEnough = () => slide.thumb && slide.w / slide.thumb.width <= 1.25 / (view.s * view.dpr);
+function tilesIn(l, margin = 0) {
+  const hw = view.w / 2 / view.s, hh = view.h / 2 / view.s, tx = l.tile * l.down, ty = l.tile * l.downY;
+  const x0 = Math.max(0, Math.floor((view.cx - hw) / tx) - margin), x1 = Math.min(l.cols - 1, Math.floor((view.cx + hw) / tx) + margin);
+  const y0 = Math.max(0, Math.floor((view.cy - hh) / ty) - margin), y1 = Math.min(l.rows - 1, Math.floor((view.cy + hh) / ty) + margin);
+  const out = [];
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) out.push(y * l.cols + x);
+  return out;
+}
+function far(l, i) { const x = ((i % l.cols) + 0.5) * l.tile * l.down - view.cx, y = (Math.floor(i / l.cols) + 0.5) * l.tile * l.downY - view.cy; return Math.hypot(x, y); }
+
+function plan() {
+  if (!slide || !slide.levels.length || view.zooming) return;
+  const s = slide, l = levelFor(), key = (i) => s.id + "/" + l.n + "/" + i;
+  // reads nobody is waiting for any more are dropped
+  const near = new Set(l.offsets ? tilesIn(l, 1).map(key) : []);
+  for (const g of new Set(tiles.flying.values())) if (g.slide !== s || !g.tiles.some((i) => near.has(g.slide.id + "/" + g.level.n + "/" + i))) drop(g);
+  const ahead = () => { if (!s.levels[0].offsets) s.table(s.levels[0], 1).then(replan, () => {}); };       // ready for the first zoom to full resolution
+  if (thumbEnough()) { mark("sharp"); ahead(); status(); return; }
+  if (!l.offsets) { s.table(l).then(replan, (e) => { if (slide === s) trouble(e); }); status(); return; }
+  const open = (i) => !tiles.map.has(key(i)) && !(tiles.bad.get(key(i)) > 2) && l.counts[i] > 0;
+  let want = tilesIn(l).filter(open);
+  // a read for tiles now on screen must not wait behind older ones, so those not started yet are planned afresh
+  if (want.length) for (const g of new Set(tiles.flying.values())) if (net.queue.some((q) => q.signal === g.ctl.signal)) drop(g);
+  want = want.filter((i) => !tiles.flying.has(key(i)));
+  const go = (list, prio) => { for (const g of groupsOf(l, list)) fetchGroup(s, l, g, prio, Math.min(...g.tiles.map((i) => far(l, i)))); };
+  if (want.length) go(want, 0);
+  else if (![...tiles.flying.values()].some((g) => g.prio === 0)) {
+    mark("sharp");
+    if (!tiles.flying.size) go(tilesIn(l, 1).filter(open), 1);                  // one tile further out, ready for the next move
+    ahead();
+  }
+  status();
+}
+function drop(g) { g.ctl.abort(); for (const i of g.tiles) { const k = g.slide.id + "/" + g.level.n + "/" + i; if (tiles.flying.get(k) === g) tiles.flying.delete(k); } }
+function mark(k) { if (marks[k] === undefined && marks.open !== undefined) marks[k] = performance.now() - marks.open; }
+
+function draw() {
+  const W = cv.width, H = cv.height;
+  ctx.fillStyle = "#eeeeee"; ctx.fillRect(0, 0, W, H);
+  view.shown.clear();
+  if (!slide || !slide.w) return;
+  const s = slide, k = view.s * view.dpr, ox = W / 2 - view.cx * k, oy = H / 2 - view.cy * k;
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = k < 1 ? "high" : "medium";
+  if (s.thumb) { ctx.drawImage(s.thumb, ox, oy, s.w * k, s.h * k); mark("first"); }
+  if (s.levels.length) {
+    const target = levelFor(), full = thumbEnough();
+    const sharp = !full && target.offsets && tilesIn(target).every((i) => tiles.map.has(s.id + "/" + target.n + "/" + i) || !target.counts[i]);
+    for (let n = s.levels.length - 1; n >= target.n; n--) {
+      const l = s.levels[n];
+      if (!l.offsets || (sharp && l !== target)) continue;
+      const kx = k * l.down, ky = k * l.downY;
+      for (const i of tilesIn(l)) {
+        const key = s.id + "/" + n + "/" + i, bm = tiles.get(key);
+        if (!bm) continue;
+        view.shown.add(key);
+        const px = (i % l.cols) * l.tile, py = Math.floor(i / l.cols) * l.tile, w = Math.min(l.tile, l.width - px), h = Math.min(l.tile, l.height - py);
+        const x0 = Math.round(ox + px * kx), y0 = Math.round(oy + py * ky), x1 = Math.round(ox + (px + w) * kx), y1 = Math.round(oy + (py + h) * ky);
+        ctx.drawImage(bm, 0, 0, w, h, x0, y0, x1 - x0, y1 - y0);
+      }
+    }
+  }
+  drawOver(); drawScale();
+}
+function drawOver() {
+  const s = slide; if (!s.thumb) { over.hidden = true; return; }
+  const big = PHONE ? 110 : 190, r = Math.min(big / s.w, big * 0.8 / s.h), w = Math.round(s.w * r), h = Math.round(s.h * r), d = view.dpr;
+  if (over.width !== Math.round(w * d) || over.height !== Math.round(h * d)) { over.width = Math.round(w * d); over.height = Math.round(h * d); over.style.width = w + "px"; over.style.height = h + "px"; }
+  over.hidden = false;
+  const g = over.getContext("2d"); g.setTransform(d, 0, 0, d, 0, 0); g.imageSmoothingQuality = "high"; g.drawImage(s.thumb, 0, 0, w, h);
+  const bw = view.w / view.s * r, bh = view.h / view.s * r;
+  g.strokeStyle = "#1d5fa8"; g.lineWidth = 1.5; g.strokeRect(view.cx * r - Math.max(bw, 4) / 2, view.cy * r - Math.max(bh, 4) / 2, Math.max(bw, 4), Math.max(bh, 4));
+}
+function drawScale() {
+  const el = $("scale"); if (!slide.mpp) { el.hidden = true; return; }
+  const um = slide.mpp / view.s, most = um * (PHONE ? 90 : 140), p = 10 ** Math.floor(Math.log10(most)), v = [5, 2, 1].map((m) => m * p).find((x) => x <= most);
+  el.hidden = false; el.firstElementChild.textContent = v >= 1000 ? v / 1000 + " mm" : v + " µm"; el.lastElementChild.style.width = v / um + "px";
+  if (slide.mag) $("info").textContent = `${(slide.mag * view.s).toFixed(slide.mag * view.s < 3 ? 1 : 0)}x on screen, scanned at ${slide.mag}x, ${slide.mpp} µm per pixel` + (slide.scanned ? `, ${slide.scanned}` : "");
+}
+
+function size() {
+  const r = $("stage").getBoundingClientRect(), d = devicePixelRatio || 1;
+  if (!r.width || !r.height) return;
+  const wasFit = slide && slide.w && view.w && Math.abs(view.s / fitScale() - 1) < 0.01;
+  view.w = r.width; view.h = r.height; view.dpr = d;
+  cv.width = Math.round(r.width * d); cv.height = Math.round(r.height * d);
+  if (slide && slide.w) { if (wasFit) fit(false); else moved(); }
+}
+new ResizeObserver(size).observe($("stage"));
+
+/* moving and zooming */
+let zoomGoal = null;
+function zoomTo(s, ax = view.w / 2, ay = view.h / 2, smooth = true) {       // the point under (ax, ay) stays where it is
+  if (!slide || !slide.w) return;
+  s = Math.min(maxScale(), Math.max(fitScale() * 0.7, s));
+  const ix = view.cx + (ax - view.w / 2) / view.s, iy = view.cy + (ay - view.h / 2) / view.s;
+  const at = (v) => { view.s = v; view.cx = ix - (ax - view.w / 2) / v; view.cy = iy - (ay - view.h / 2) / v; };
+  if (!smooth || document.hidden) { zoomGoal = null; view.zooming = false; at(s); moved(); return; }
+  const go = { s }, from = view.s, t0 = performance.now(), ms = 150;
+  zoomGoal = go; view.zooming = true;
+  const step = (t) => {
+    if (zoomGoal !== go) return;
+    const f = Math.min(1, Math.max(0, (t - t0) / ms)), e = 1 - (1 - f) ** 3;
+    at(from * (s / from) ** e);
+    if (f < 1) { redraw(); requestAnimationFrame(step); } else { zoomGoal = null; view.zooming = false; moved(); }
+  };
+  requestAnimationFrame(step);
+  setTimeout(() => { if (zoomGoal === go) { zoomGoal = null; view.zooming = false; at(s); moved(); } }, ms + 200);
+}
+function fit(smooth = false) { if (!slide || !slide.w) return; zoomGoal = null; view.zooming = false; view.cx = slide.w / 2; view.cy = slide.h / 2; view.s = fitScale(); moved(); }
+
+cv.addEventListener("wheel", (e) => {
+  e.preventDefault(); if (!slide) return;
+  const r = cv.getBoundingClientRect(), px = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1), f = Math.exp(-Math.max(-240, Math.min(240, px)) * (e.ctrlKey ? 0.01 : 0.0022));
+  zoomTo((zoomGoal ? zoomGoal.s : view.s) * f, e.clientX - r.left, e.clientY - r.top);
+}, { passive: false });
+const fingers = new Map(); let pinch = null;
+cv.addEventListener("pointerdown", (e) => { cv.focus({ preventScroll: true }); cv.setPointerCapture(e.pointerId); fingers.set(e.pointerId, [e.clientX, e.clientY]); pinch = null; cv.classList.add("drag"); if (zoomGoal) { zoomGoal = null; view.zooming = false; moved(); } });
+cv.addEventListener("pointermove", (e) => {
+  const was = fingers.get(e.pointerId); if (!was || !slide) return;
+  fingers.set(e.pointerId, [e.clientX, e.clientY]);
+  if (fingers.size === 1) { view.cx -= (e.clientX - was[0]) / view.s; view.cy -= (e.clientY - was[1]) / view.s; moved(); }
+  else if (fingers.size === 2) {
+    const [a, b] = [...fingers.values()], r = cv.getBoundingClientRect(), d = Math.hypot(a[0] - b[0], a[1] - b[1]), mx = (a[0] + b[0]) / 2 - r.left, my = (a[1] + b[1]) / 2 - r.top;
+    if (pinch) { view.cx -= (mx - pinch.mx) / view.s; view.cy -= (my - pinch.my) / view.s; zoomTo(view.s * d / pinch.d, mx, my, false); }
+    pinch = { d, mx, my };
+  }
+});
+for (const ev of ["pointerup", "pointercancel"]) cv.addEventListener(ev, (e) => { fingers.delete(e.pointerId); pinch = null; if (!fingers.size) cv.classList.remove("drag"); });
+cv.addEventListener("dblclick", (e) => { const r = cv.getBoundingClientRect(); zoomTo(view.s * (e.shiftKey ? 0.5 : 2), e.clientX - r.left, e.clientY - r.top); });
+const overMove = (e) => { if (!slide || !(e.buttons & 1)) return; const r = over.getBoundingClientRect(); view.cx = (e.clientX - r.left) / r.width * slide.w; view.cy = (e.clientY - r.top) / r.height * slide.h; moved(); };
+over.addEventListener("pointerdown", (e) => { over.setPointerCapture(e.pointerId); overMove(e); }); over.addEventListener("pointermove", overMove);
+addEventListener("keydown", (e) => {
+  if (e.target.matches("input, select") || e.ctrlKey || e.metaKey || e.altKey) return;
+  const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+  if (by) { e.preventDefault(); step(by); }
+  else if (e.key === "+" || e.key === "=") zoomTo(view.s * 2); else if (e.key === "-") zoomTo(view.s / 2); else if (e.key === "0") fit();
+  else if (e.key === "f") $("full").click();
+});
+
+/* ------------------------------------------------------------------ slides, labels, page */
+const shortName = (n) => n.replace(/\.(svs|tiff?)$/i, "");
+function shownFiles() { const q = $("find").value.trim().toLowerCase(); return files.filter((f) => !q || f.name.toLowerCase().includes(q)); }
+function step(by) { const l = shownFiles(); if (!l.length) return; const i = l.indexOf(slide); openSlide(l[Math.min(l.length - 1, Math.max(0, i < 0 ? 0 : i + by))]); }
+
+async function openSlide(f) {
+  if (f === slide) return;
+  for (const g of new Set(tiles.flying.values())) drop(g);
+  slide = f; zoomGoal = null; view.zooming = false; hideMsg(); tiles.bad.clear();
+  for (const k of Object.keys(marks)) delete marks[k];
+  marks.open = performance.now();
+  $("title").textContent = shortName(f.name); $("info").textContent = ""; $("labels").replaceChildren(); over.hidden = true; $("scale").hidden = true;
+  for (const b of $("list").children) { const on = b.file === f; b.setAttribute("aria-current", on); if (on) b.scrollIntoView({ block: "nearest" }); }
+  if (PHONE || innerWidth <= 760) $("side").classList.add("shut");
+  redraw(); status("Opening " + shortName(f.name));
+  try {
+    f.onThumb = () => { if (slide === f) fit(); };
+    if (f.thumb) fit();
+    f.first(0).then(() => { if (slide === f && !f.thumb) fit(); }, () => {});
+    await f.ready();
+    if (slide !== f) return;
+    mark("tables"); magButtons(); moved();
+    showLabels();
+  } catch (e) { if (slide === f) trouble(e); }
+}
+function magButtons() {
+  const g = $("mags"); g.replaceChildren();
+  const b = (t, fn) => { const x = document.createElement("button"); x.textContent = t; x.onclick = fn; g.append(x); };
+  b("Fit", () => fit());
+  if (slide && slide.mag) for (const m of [1, 5, 10, 20, 40]) if (m <= slide.mag) b(m + "x", () => zoomTo(m / slide.mag));
+}
+async function showLabels() {
+  const s = slide, box = $("labels"), mode = $("lab").value, out = [];
+  if (!s) return;
+  const fig = (el, cap) => { const f = document.createElement("figure"), c = document.createElement("figcaption"); c.textContent = cap; f.append(c, el); f.title = "Click to enlarge"; f.onclick = () => f.classList.toggle("big"); return f; };
+  const number = () => { const d = document.createElement("div"); d.className = "num"; d.textContent = shortName(s.name); return d; };
+  try {
+    if (mode === "real" || mode === "both") {
+      const c = await s.label();
+      if (c) { c.setAttribute("aria-label", "Photo of the slide's own label"); out.push(fig(c, "Real label")); }
+      else { const d = document.createElement("div"); d.textContent = "No label photo in this file."; out.push(fig(d, "Real label")); }
+    }
+    if (mode === "virtual" || mode === "both") {
+      const v = virtuals.get(shortName(s.name).toLowerCase());
+      let el = number();
+      if (v) { try { el = await virtualImage(v); } catch (e) { if (e.kind === "signin") throw e; } }
+      out.push(fig(el, "Virtual Label"));
+    }
+    if ($("photo").checked) { const c = await s.photo(); if (c) out.push(fig(c, "Slide photo")); }
+  } catch (e) { if (slide === s) status(e.message); }
+  if (slide === s && mode === $("lab").value) box.replaceChildren(...out);
+}
+async function virtualImage(v) {
+  if (!v.url) {
+    const b = await net.add(1, 0, null, async () => (await call(`${CFG.API_BASE}/files/${encodeURIComponent(v.id)}?alt=media&supportsAllDrives=true`, {}, null)).blob());
+    v.url = URL.createObjectURL(new Blob([b], { type: "image/png" }));
+  }
+  const im = new Image(); im.alt = "Virtual Label"; im.src = v.url; await im.decode(); return im;
+}
+$("lab").onchange = showLabels; $("photo").onchange = showLabels;
+$("full").onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {}); };
+document.addEventListener("fullscreenchange", () => { $("full").textContent = document.fullscreenElement ? "Leave full screen" : "Full screen"; });
+$("slidesBtn").onclick = () => $("side").classList.toggle("shut");
+$("find").oninput = () => { const ok = new Set(shownFiles()); for (const b of $("list").children) b.hidden = !ok.has(b.file); };
+
+const seen = new IntersectionObserver((es) => {
+  for (const e of es) if (e.isIntersecting) { seen.unobserve(e.target); const b = e.target; b.file.first(2).then(() => paintThumb(b), () => {}); }
+}, { root: $("list"), rootMargin: "120px" });
+function paintThumb(b) {
+  const t = b.file.thumb, c = b.querySelector("canvas"); if (!t) return;
+  const d = devicePixelRatio || 1; c.width = 72 * d; c.height = 46 * d;
+  const r = Math.min(c.width / t.width, c.height / t.height), g = c.getContext("2d"); g.imageSmoothingQuality = "high";
+  g.drawImage(t, (c.width - t.width * r) / 2, (c.height - t.height * r) / 2, t.width * r, t.height * r);
+}
+function showList() {
+  const l = $("list"); l.replaceChildren();
+  for (const f of files) {
+    const b = document.createElement("button"), c = document.createElement("canvas"), n = document.createElement("span");
+    c.width = 72; c.height = 46; n.textContent = shortName(f.name); b.file = f; b.append(c, n); b.onclick = () => openSlide(f); b.setAttribute("aria-current", f === slide);
+    l.append(b); seen.observe(b);
+  }
+  $("side").hidden = !files.length; $("add").hidden = MOCK || !auth.token;
+}
+
+/* plain messages */
+let msgKind = "";
+function say(text, button, act, kind = "") {
+  const m = $("msg"), p = document.createElement("p"); p.textContent = text; m.replaceChildren(p); msgKind = kind;
+  if (button) { const b = document.createElement("button"); b.textContent = button; b.onclick = act; m.append(b); }
+  m.hidden = false;
+}
+function hideMsg(kind) { if (!kind || kind === msgKind) $("msg").hidden = true; }
+function needSignIn() { say("The Google sign-in has run out.", "Continue", () => auth.ask().then(() => { hideMsg("signin"); tiles.bad.clear(); if (slide && !slide.levels.length) { const f = slide; slide = null; openSlide(f); } else replan(); }, () => {}), "signin"); }
+function trouble(e) {
+  if (e.name === "AbortError" || e.kind === "signin") return;
+  if (e.kind === "notgranted") say(e.message, "Add slides", pick, "grant");
+  else say(e.message || "The slide could not be opened.", "Try again", () => { hideMsg(); tiles.bad.clear(); if (slide && !slide.levels.length) { const f = slide; slide = null; openSlide(f); } else replan(); });
+}
+function status(t) {
+  const n = new Set(tiles.flying.values()).size;
+  $("status").textContent = t || (Date.now() < net.slowUntil ? "Google Drive is limiting requests; slowing down." : [...tiles.flying.values()].some((g) => g.prio === 0) || (slide && !slide.levels.length) ? "Loading" : "");
+}
+
+/* ------------------------------------------------------------------ which slides: what this app may read in the shared drive */
+const KEEP = "bcmg-viewer-slides";                  // ids and names only
+const kept = () => { try { return JSON.parse(localStorage.getItem(KEEP)) || []; } catch (_) { return []; } };
+const keep = (l) => { try { localStorage.setItem(KEEP, JSON.stringify(l.map(({ id, name }) => ({ id, name })))); } catch (_) { /* private window */ } };
+
+async function refresh() {
+  const found = new Map(), F = "id,name,size,mimeType";
+  let page = "";
+  do {
+    const q = new URLSearchParams({ corpora: "drive", driveId: CFG.SHARED_DRIVE_ID, includeItemsFromAllDrives: "true", supportsAllDrives: "true", q: "trashed = false", pageSize: "1000", fields: `nextPageToken,files(${F})` });
+    if (page) q.set("pageToken", page);
+    const r = await metaJson(`${CFG.API_BASE}/files?${q}`);
+    for (const f of r.files || []) found.set(f.id, f);
+    page = r.nextPageToken || "";
+  } while (page);
+  let lost = 0;                                     // picked earlier but not in the list: ask for each by itself
+  await Promise.all(kept().filter((k) => !found.has(k.id)).map(async (k) => {
+    try { const f = await metaJson(`${CFG.API_BASE}/files/${encodeURIComponent(k.id)}?supportsAllDrives=true&fields=${F},trashed`); if (!f.trashed) found.set(f.id, f); }
+    catch (e) { if (e.kind === "notgranted") lost++; else throw e; }
+  }));
+  const all = [...found.values()], old = new Map(files.map((f) => [f.id, f]));
+  virtuals = new Map(all.filter((f) => /_virtual-label\.png$/i.test(f.name)).map((f) => [f.name.replace(/_virtual-label\.png$/i, "").toLowerCase(), f]));
+  files = all.filter((f) => /\.(svs|tiff?)$/i.test(f.name) && Number(f.size) > 1000).sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true })).map((f) => old.get(f.id) || new SlideFile(f));
+  if (!MOCK) keep(all);
+  showList();
+  return lost;
+}
+async function load() {
+  try {
+    status("Looking for slides");
+    const lost = await refresh(); status();
+    if (!files.length) return say("Choose the slides to show here. Google opens the shared folder: click the first slide, hold Shift and click the last, then press Select. This is needed once.", "Choose slides", pick);
+    hideMsg();
+    if (lost) status(`${lost} file(s) chosen earlier can no longer be read with this account.`);
+    if (!slide || !files.includes(slide)) openSlide(files[0]);
+  } catch (e) { say(e.message || "The list of slides could not be read.", "Try again", load); }
+}
+
+/* Google's own file window. Picking a file there is what allows this page to read it, and nothing else in the drive. */
+async function pick() {
+  try {
+    if (auth.due) await auth.ask();
+    await script("https://apis.google.com/js/api.js");
+    await new Promise((ok, no) => gapi.load("picker", { callback: ok, onerror: no }));
+    const P = google.picker, v = (parent) => { const d = new P.DocsView(P.ViewId.DOCS).setIncludeFolders(true).setSelectFolderEnabled(false).setMode(P.DocsViewMode.LIST); return parent ? d.setParent(parent) : d.setEnableDrives(true); };
+    const b = new P.PickerBuilder().setAppId(CFG.APP_ID).setOAuthToken(auth.token).setTitle("Choose the slides and their label pictures")
+      .enableFeature(P.Feature.MULTISELECT_ENABLED).enableFeature(P.Feature.SUPPORT_DRIVES).addView(v(CFG.SHARED_DRIVE_ID)).addView(v(""))
+      .setCallback((r) => {
+        if (r[P.Response.ACTION] !== P.Action.PICKED) return;
+        const l = new Map(kept().map((k) => [k.id, k]));
+        for (const d of r[P.Response.DOCUMENTS] || []) l.set(d[P.Document.ID], { id: d[P.Document.ID], name: d[P.Document.NAME] });
+        keep([...l.values()]); const again = slide && !slide.levels.length; if (again) slide = null; load();
+      });
+    if (CFG.API_KEY) b.setDeveloperKey(CFG.API_KEY);
+    b.build().setVisible(true);
+  } catch (e) { say("Google's file window could not be opened. Check that the browser does not block it.", "Try again", pick); }
+}
+$("add").onclick = pick;
+
+const scripts = {};
+function script(src) { return scripts[src] ??= new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.async = true; s.onload = ok; s.onerror = () => { delete scripts[src]; no(new Error("not loaded")); }; document.head.append(s); }); }
+
+async function start() {
+  magButtons(); size();
+  if (MOCK) return load();
+  if (!CFG.CLIENT_ID) return say("This viewer is not set up yet: its Google client ID is missing.");
+  say("This page opens the scanned slides straight from the shared Google Drive folder, without downloading the files.", null);
+  try {
+    await script("https://accounts.google.com/gsi/client");
+    auth.client = google.accounts.oauth2.initTokenClient({ client_id: CFG.CLIENT_ID, scope: CFG.SCOPE, callback: () => {} });
+  } catch (_) { return say("Google's sign-in could not be loaded. Check the internet connection or an ad blocker.", "Try again", () => location.reload()); }
+  say("This page opens the scanned slides straight from the shared Google Drive folder, without downloading the files.", "Sign in with Google", () => auth.ask().then(load, (e) => say(e.message, "Sign in with Google", start)));
+}
+window.__viewer = { CFG, net, tiles, view, marks, auth, get slide() { return slide; }, get files() { return files; }, zoomTo, fit, moved, plan, levelFor, tilesIn, openSlide, draw, lzw };
+start();
+</script>
+</body>
+</html>
