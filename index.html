@@ -28,6 +28,7 @@
   #list button:hover { background: #ececec; }
   #list button[aria-current="true"] { background: #dfe7ee; }
   #list canvas { width: 72px; height: 46px; flex: none; }
+  #list .stain { display: block; font-size: 13px; color: #444; }
   #stage { flex: 1; position: relative; min-width: 0; background: #eeeeee; overflow: hidden; }
   #cv { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; display: block; }
   #cv.drag { cursor: grabbing; }
@@ -73,7 +74,7 @@
   <span class="grp"><button id="add" hidden>Add slides</button><button id="full">Full screen</button></span>
 </div>
 <div id="main">
-  <div id="side" hidden><div class="top"><input id="find" type="search" placeholder="Find a slide" aria-label="Find a slide"></div><div id="list"></div></div>
+  <div id="side" hidden><div class="top"><input id="find" type="search" placeholder="Find a slide or stain" aria-label="Find a slide or stain"></div><div id="list"></div></div>
   <div id="stage">
     <canvas id="cv" tabindex="0" aria-label="Slide"></canvas>
     <div id="labels"></div>
@@ -234,7 +235,7 @@ const LEAD = 230 * 1024;      // the small overview picture lies just before its
 const TAIL = 900 * 1024;      // last level's directory, label and slide photo
 
 class SlideFile {
-  constructor(f) { this.id = f.id; this.name = f.name; this.size = Number(f.size); this.blocks = []; this.pages = []; this.levels = []; }
+  constructor(f) { this.id = f.id; this.name = f.name; this.stain = ""; this.size = Number(f.size); this.blocks = []; this.pages = []; this.levels = []; }
 
   have(start, len) { return this.blocks.find((b) => b.start <= start && start + len <= b.start + b.bytes.length); }
 
@@ -625,7 +626,7 @@ addEventListener("keydown", (e) => {
 
 /* ------------------------------------------------------------------ slides, labels, page */
 const shortName = (n) => n.replace(/\.(svs|tiff?)$/i, "");
-function shownFiles() { const q = $("find").value.trim().toLowerCase(); return files.filter((f) => !q || f.name.toLowerCase().includes(q)); }
+function shownFiles() { const q = $("find").value.trim().toLowerCase(); return files.filter((f) => !q || f.name.toLowerCase().includes(q) || f.stain.toLowerCase().includes(q)); }
 function step(by) { const l = shownFiles(); if (!l.length) return; const i = l.indexOf(slide); openSlide(l[Math.min(l.length - 1, Math.max(0, i < 0 ? 0 : i + by))]); }
 
 async function openSlide(f) {
@@ -701,9 +702,12 @@ function showList() {
   const l = $("list"); l.replaceChildren();
   for (const f of files) {
     const b = document.createElement("button"), c = document.createElement("canvas"), n = document.createElement("span");
-    c.width = 72; c.height = 46; n.textContent = shortName(f.name); b.file = f; b.append(c, n); b.onclick = () => openSlide(f); b.setAttribute("aria-current", f === slide);
+    c.width = 72; c.height = 46; n.textContent = shortName(f.name); b.file = f;
+    if (f.stain) { const s = document.createElement("span"); s.className = "stain"; s.textContent = f.stain; n.append(s); }
+    b.append(c, n); b.onclick = () => openSlide(f); b.setAttribute("aria-current", f === slide);
     l.append(b); seen.observe(b);
   }
+  $("find").oninput();                              // a search typed earlier still counts
   $("side").hidden = !files.length; $("add").hidden = MOCK || !auth.token;
 }
 
@@ -732,7 +736,7 @@ const kept = () => { try { return JSON.parse(localStorage.getItem(KEEP)) || []; 
 const keep = (l) => { try { localStorage.setItem(KEEP, JSON.stringify(l.map(({ id, name }) => ({ id, name })))); } catch (_) { /* private window */ } };
 
 async function refresh() {
-  const found = new Map(), F = "id,name,size,mimeType";
+  const found = new Map(), F = "id,name,size,mimeType,properties";      // the uploader keeps the stain as a property of the file
   let page = "";
   do {
     const q = new URLSearchParams({ corpora: "drive", driveId: CFG.SHARED_DRIVE_ID, includeItemsFromAllDrives: "true", supportsAllDrives: "true", q: "trashed = false", pageSize: "1000", fields: `nextPageToken,files(${F})` });
@@ -748,7 +752,7 @@ async function refresh() {
   }));
   const all = [...found.values()], old = new Map(files.map((f) => [f.id, f]));
   virtuals = new Map(all.filter((f) => /_virtual-label\.png$/i.test(f.name)).map((f) => [f.name.replace(/_virtual-label\.png$/i, "").toLowerCase(), f]));
-  files = all.filter((f) => /\.(svs|tiff?)$/i.test(f.name) && Number(f.size) > 1000).sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true })).map((f) => old.get(f.id) || new SlideFile(f));
+  files = all.filter((f) => /\.(svs|tiff?)$/i.test(f.name) && Number(f.size) > 1000).sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true })).map((f) => { const s = old.get(f.id) || new SlideFile(f); s.stain = (f.properties && f.properties.stain) || ""; return s; });
   if (!MOCK) keep(all);
   showList();
   return lost;
@@ -757,7 +761,7 @@ async function load() {
   try {
     status("Looking for slides");
     const lost = await refresh(); status();
-    if (!files.length) return say("Choose the slides to show here. Google opens the shared folder: click the first slide, hold Shift and click the last, then press Select. This is needed once.", "Choose slides", pick);
+    if (!files.length) return say("Choose the slides to show here. Google opens the shared drive: open a batch folder, click the first file, scroll down, hold Shift and click the last, then press Select. For the next batch, press Add slides. This is needed once for each batch.", "Choose slides", pick);
     hideMsg();
     if (lost) status(`${lost} file(s) chosen earlier can no longer be read with this account.`);
     if (!slide || !files.includes(slide)) openSlide(files[0]);
